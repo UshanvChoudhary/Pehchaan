@@ -1,0 +1,24 @@
+# dependencies & builds
+node_modules/
+.next/
+build/
+dist/
+.gradle/
+out/
+*.tsbuildinfo
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# local backups (contain secrets & data)
+_backups/
+
+.DS_Store
+
+# Separate teammate repo (github.com/aayushg2006/Pehchaan) — not part of this project
+Pehchaan - V3/
+
+# Demo videos (shared separately, too big for git)
+*.mp4

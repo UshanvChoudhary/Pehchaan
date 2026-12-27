@@ -1,0 +1,492 @@
+// Shared Supabase database. The schema is OWNED BY FLYWAY in backend/src/main/resources/db/migration —
+// never run `prisma migrate` here. After a new Flyway migration, update this file to match
+// (`npx prisma db pull --print` shows the current database shape) and run `npx prisma generate`.
+// All tables have row level security enabled; this app connects as the database owner.
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+model User {
+  id        String    @id @db.Uuid // = auth.users.id (Supabase Auth)
+  role      String    @db.VarChar(20) // WORKER, CONTRACTOR, CUSTOMER, BUILDER, ADMIN
+  name      String?   @db.VarChar(255)
+  phone     String?   @db.VarChar(20)
+  email     String?   @db.VarChar(255)
+  address   String?
+  latitude  Float?
+  longitude Float?
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  worker        Worker?
+  contractor    Contractor?
+  builder       Builder?
+  notifications Notification[]
+
+  bookingsAsCustomer Booking[]         @relation("BookingCustomer")
+  bookingsAsWorker   Booking[]         @relation("BookingWorker")
+  bookingsCancelled  Booking[]         @relation("BookingCancelledBy")
+  reviewsGiven       Review[]          @relation("ReviewReviewer")
+  reviewsReceived    Review[]          @relation("ReviewReviewee")
+  contractsAsBuilder ContractRequest[]
+  sitesAsBuilder     Worksite[]
+
+  @@map("users")
+}
+
+model Worker {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String?   @unique @map("user_id") @db.Uuid
+  pehchaanId         String?   @unique @map("pehchaan_id") @db.VarChar(50)
+  name               String    @db.VarChar(255)
+  dob                DateTime? @db.Date
+  gender             String?   @db.VarChar(20)
+  phone              String?   @unique @db.VarChar(20)
+  email              String?   @db.VarChar(255)
+  address            String?
+  city               String?   @db.VarChar(100)
+  state              String?   @db.VarChar(100)
+  postal             String?   @db.VarChar(20)
+  verificationStatus String    @default("PENDING") @map("verification_status") @db.VarChar(20)
+  rejectionReason    String?   @map("rejection_reason")
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz(6)
+  aadhaarHash        String?   @unique(map: "ux_workers_aadhaar_hash") @map("aadhaar_hash") @db.VarChar(128)
+  aadhaarLast4       String?   @map("aadhaar_last4") @db.VarChar(4)
+  category           String    @default("Naka Worker") @db.VarChar(50)
+  dailyRate          Decimal   @default(500) @map("daily_rate") @db.Decimal(10, 2)
+  isOnline           Boolean   @default(false) @map("is_online")
+  ratingAvg          Float     @default(0) @map("rating_avg")
+  ratingCount        Int       @default(0) @map("rating_count")
+  emergencyName         String?   @map("emergency_name") @db.VarChar(255)
+  emergencyPhone        String?   @map("emergency_phone") @db.VarChar(20)
+  emergencyRelationship String?   @map("emergency_relationship") @db.VarChar(50)
+  // Voice enrolment (V14): sites the worker named, who enrolled them, and how.
+  pastSites          String?   @map("past_sites")
+  enrolledBy         String?   @map("enrolled_by") @db.Uuid
+  enrolmentChannel   String?   @map("enrolment_channel") @db.VarChar(20) // VOICE, PHONE
+  clientRef          String?   @map("client_ref") @db.VarChar(64) // unique where set (ux_workers_client_ref)
+  createdAt          DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user          User?          @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employments   Employment[]
+  complaints    WageComplaint[]
+  documents     Document[]
+  workerSkills  WorkerSkill[]
+  workerSchemes WorkerScheme[]
+
+  @@map("workers")
+}
+
+model Contractor {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String?   @unique(map: "unique_contractor_user_id") @map("user_id") @db.Uuid
+  companyName String    @map("company_name") @db.VarChar(255)
+  ratingAvg   Float     @default(0) @map("rating_avg")
+  ratingCount Int       @default(0) @map("rating_count")
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user        User?             @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worksites   Worksite[]
+  jobs        Job[]
+  employments Employment[]
+  contracts   ContractRequest[]
+
+  @@map("contractors")
+}
+
+model Builder {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @unique @map("user_id") @db.Uuid
+  companyName String    @map("company_name") @db.VarChar(255)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("builders")
+}
+
+model Worksite {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractorId    String?   @map("contractor_id") @db.Uuid
+  builderId       String?   @map("builder_id") @db.Uuid
+  name            String    @db.VarChar(255)
+  city            String?   @db.VarChar(100)
+  state           String?   @db.VarChar(100)
+  status          String?   @default("ACTIVE") @db.VarChar(50)
+  latitude        Float?
+  longitude       Float?
+  dailyWage       Decimal   @default(650) @map("daily_wage") @db.Decimal(10, 2)
+  progressPercent Int       @default(0) @map("progress_percent")
+  createdAt       DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  contractor  Contractor?       @relation(fields: [contractorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  builder     User?             @relation(fields: [builderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  jobs        Job[]
+  employments Employment[]
+  contracts   ContractRequest[]
+
+  @@index([builderId], map: "ix_worksites_builder")
+  @@map("worksites")
+}
+
+model Job {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractorId   String    @map("contractor_id") @db.Uuid
+  worksiteId     String?   @map("worksite_id") @db.Uuid
+  title          String    @db.VarChar(255)
+  description    String?
+  employmentType String?   @map("employment_type") @db.VarChar(50)
+  wageType       String?   @map("wage_type") @db.VarChar(50)
+  wageAmount     Decimal?  @map("wage_amount") @db.Decimal(12, 2)
+  status         String?   @db.VarChar(50)
+  startDate      DateTime? @map("start_date") @db.Date
+  endDate        DateTime? @map("end_date") @db.Date
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime? @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  contractor  Contractor   @relation(fields: [contractorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worksite    Worksite?    @relation(fields: [worksiteId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employments Employment[]
+
+  @@map("jobs")
+}
+
+// A worker assigned to a worksite (created by contractors in the worker portal).
+model Employment {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workerId           String    @map("worker_id") @db.Uuid
+  contractorId       String    @map("contractor_id") @db.Uuid
+  worksiteId         String    @map("worksite_id") @db.Uuid
+  jobId              String?   @map("job_id") @db.Uuid
+  roleTitle          String    @map("role_title") @db.VarChar(255)
+  startDate          DateTime  @map("start_date") @db.Date
+  endDate            DateTime? @map("end_date") @db.Date
+  employmentStatus   String    @map("employment_status") @db.VarChar(50) // ACTIVE, COMPLETED
+  verificationStatus String    @map("verification_status") @db.VarChar(50)
+  wage               Decimal?  @db.Decimal(12, 2)
+  createdAt          DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime? @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  worker      Worker       @relation(fields: [workerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  contractor  Contractor   @relation(fields: [contractorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worksite    Worksite     @relation(fields: [worksiteId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  job         Job?         @relation(fields: [jobId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attendance  Attendance[]
+  wageRecords WageRecord[]
+
+  @@map("employments")
+}
+
+model Attendance {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employmentId   String    @map("employment_id") @db.Uuid
+  attendanceDate DateTime  @map("attendance_date") @db.Date
+  checkIn        DateTime? @map("check_in") @db.Timestamptz(6)
+  checkOut       DateTime? @map("check_out") @db.Timestamptz(6)
+  hoursWorked    Decimal?  @map("hours_worked") @db.Decimal(5, 2)
+  status         String    @default("PRESENT") @db.VarChar(50)
+  checkInLat     Float?    @map("check_in_lat")
+  checkInLng     Float?    @map("check_in_lng")
+  distanceMeters Int?      @map("distance_meters")
+  wageRecordId   String?   @map("wage_record_id") @db.Uuid
+  approvedBy     String?   @map("approved_by") @db.Uuid
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  dailyWage      Decimal?  @map("daily_wage") @db.Decimal(10, 2) // wage said when marked by voice
+  markedVia      String?   @map("marked_via") @db.VarChar(20) // VOICE when a contractor spoke it
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  employment Employment  @relation(fields: [employmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  wageRecord WageRecord? @relation(fields: [wageRecordId], references: [id], onUpdate: NoAction)
+
+  @@unique([employmentId, attendanceDate])
+  @@map("attendance")
+}
+
+model WageRecord {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employmentId  String    @map("employment_id") @db.Uuid
+  periodStart   DateTime  @map("period_start") @db.Date
+  periodEnd     DateTime  @map("period_end") @db.Date
+  daysWorked    Int?      @map("days_worked")
+  hoursWorked   Decimal?  @map("hours_worked") @db.Decimal(5, 2)
+  grossAmount   Decimal   @map("gross_amount") @db.Decimal(10, 2)
+  deductions    Decimal?  @default(0.00) @db.Decimal(10, 2)
+  netAmount     Decimal   @map("net_amount") @db.Decimal(10, 2)
+  paymentStatus String    @default("PENDING") @map("payment_status") @db.VarChar(50) // PENDING, PROCESSING, PAID, FAILED
+  paymentDate   DateTime? @map("payment_date") @db.Date
+  createdAt     DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  employment Employment   @relation(fields: [employmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attendance Attendance[]
+
+  @@map("wage_records")
+}
+
+model Booking {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId  String    @map("customer_id") @db.Uuid
+  workerId    String    @map("worker_id") @db.Uuid // users.id of the worker
+  status      String    @default("REQUESTED") @db.VarChar(20)
+  category    String    @db.VarChar(50)
+  address     String
+  rate        Decimal   @db.Decimal(10, 2)
+  cancelledBy String?   @map("cancelled_by") @db.Uuid
+  acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz(6)
+  startedAt   DateTime? @map("started_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  paidAt        DateTime? @map("paid_at") @db.Timestamptz(6)
+  paymentMethod String?   @map("payment_method") @db.VarChar(20) // CASH, UPI
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer     User    @relation("BookingCustomer", fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worker       User    @relation("BookingWorker", fields: [workerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cancelledByU User?   @relation("BookingCancelledBy", fields: [cancelledBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  review       Review?
+
+  @@index([customerId, status], map: "ix_bookings_customer_status")
+  @@index([workerId, status], map: "ix_bookings_worker_status")
+  @@map("bookings")
+}
+
+model ContractRequest {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  builderId    String   @map("builder_id") @db.Uuid
+  contractorId String   @map("contractor_id") @db.Uuid
+  worksiteId   String   @map("worksite_id") @db.Uuid
+  message      String?
+  status       String   @default("PENDING") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  builder    User       @relation(fields: [builderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  contractor Contractor @relation(fields: [contractorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worksite   Worksite   @relation(fields: [worksiteId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  review     Review?
+
+  @@index([contractorId, status], map: "ix_contract_requests_contractor")
+  @@map("contract_requests")
+}
+
+model Review {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reviewerId String   @map("reviewer_id") @db.Uuid
+  revieweeId String   @map("reviewee_id") @db.Uuid
+  rating     Int
+  comment    String?
+  bookingId  String?  @unique @map("booking_id") @db.Uuid
+  contractId String?  @unique @map("contract_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reviewer User             @relation("ReviewReviewer", fields: [reviewerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reviewee User             @relation("ReviewReviewee", fields: [revieweeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  booking  Booking?         @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  contract ContractRequest? @relation(fields: [contractId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([revieweeId], map: "ix_reviews_reviewee")
+  @@map("reviews")
+}
+
+// A worker applying to a contractor's open job (portal "Opportunities").
+model JobApplication {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId     String   @map("job_id") @db.Uuid
+  workerId  String   @map("worker_id") @db.Uuid
+  status    String   @default("APPLIED") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([jobId, workerId])
+  @@index([jobId], map: "ix_job_applications_job")
+  @@map("job_applications")
+}
+
+// Shown in the worker portal's notification bell.
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String    @db.VarChar(50)
+  title     String    @db.VarChar(200)
+  message   String
+  priority  String    @default("NORMAL") @db.VarChar(50) // NORMAL, HIGH, URGENT
+  isRead    Boolean   @default(false) @map("is_read")
+  actionUrl String?   @map("action_url")
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("notifications")
+}
+
+// ---- Worker-portal tables (managed by the Spring backend; listed so relations resolve) ----
+
+model Document {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workerId           String    @map("worker_id") @db.Uuid
+  documentType       String    @map("document_type") @db.VarChar(50)
+  fileName           String?   @map("file_name") @db.VarChar(255)
+  storagePath        String?   @map("storage_path") @db.VarChar(500)
+  verificationStatus String    @default("PENDING") @map("verification_status") @db.VarChar(50)
+  uploadedAt         DateTime? @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz(6)
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("documents")
+}
+
+model MasterSkill {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String    @unique @db.VarChar(150)
+  category    String?   @db.VarChar(100)
+  description String?
+  status      String    @default("ACTIVE") @db.VarChar(50)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  workerSkills WorkerSkill[]
+
+  @@map("master_skills")
+}
+
+model WorkerSkill {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workerId           String    @map("worker_id") @db.Uuid
+  skillId            String    @map("skill_id") @db.Uuid
+  proficiencyLevel   String?   @map("proficiency_level") @db.VarChar(50)
+  verificationStatus String    @default("PENDING") @map("verification_status") @db.VarChar(50)
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz(6)
+  createdAt          DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  skill  MasterSkill @relation(fields: [skillId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worker Worker      @relation(fields: [workerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([workerId, skillId])
+  @@map("worker_skills")
+}
+
+model GovernmentScheme {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name               String    @db.VarChar(200)
+  shortDescription   String?   @map("short_description")
+  provider           String?   @db.VarChar(150)
+  category           String?   @db.VarChar(100)
+  officialUrl        String?   @map("official_url")
+  eligibilitySummary String?   @map("eligibility_summary")
+  benefitsSummary    String?   @map("benefits_summary")
+  applicationMethod  String?   @map("application_method") @db.VarChar(100)
+  status             String    @default("ACTIVE") @db.VarChar(50)
+  createdAt          DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  workerSchemes WorkerScheme[]
+
+  @@map("government_schemes")
+}
+
+model WorkerScheme {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workerId      String    @map("worker_id") @db.Uuid
+  schemeId      String    @map("scheme_id") @db.Uuid
+  status        String    @default("DRAFT") @db.VarChar(50)
+  submittedAt   DateTime? @map("submitted_at") @db.Timestamptz(6)
+  lastUpdatedAt DateTime? @map("last_updated_at") @db.Timestamptz(6)
+  remarks       String?
+  createdAt     DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  scheme GovernmentScheme @relation(fields: [schemeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  worker Worker           @relation(fields: [workerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([workerId, schemeId])
+  @@map("worker_schemes")
+}
+
+// ---- Voice assistant (V14). No audio is stored: only transcripts and structured records. ----
+
+// An attendance sheet a contractor spoke: head count, wage, and the workers matched by name.
+model VoiceAttendanceLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractorId   String   @map("contractor_id") @db.Uuid
+  worksiteId     String   @map("worksite_id") @db.Uuid
+  attendanceDate DateTime @map("attendance_date") @db.Date
+  workerCount    Int      @map("worker_count")
+  dailyWage      Decimal  @map("daily_wage") @db.Decimal(10, 2)
+  employmentIds  String[] @default([]) @map("employment_ids") @db.Uuid
+  transcript     String?
+  language       String?  @db.VarChar(10)
+  clientRef      String?  @unique @map("client_ref") @db.VarChar(64)
+  createdBy      String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([worksiteId, attendanceDate], map: "ix_voice_attendance_logs_site")
+  @@map("voice_attendance_logs")
+}
+
+// A wage complaint made by voice (web, phone call or voice note), with a spoken reference number.
+model WageComplaint {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reference    String   @unique @db.VarChar(20)
+  workerId     String   @map("worker_id") @db.Uuid
+  employmentId String?  @map("employment_id") @db.Uuid
+  contractorId String?  @map("contractor_id") @db.Uuid
+  amount       Decimal? @db.Decimal(10, 2)
+  pendingDays  Int?     @map("pending_days")
+  transcript   String
+  language     String?  @db.VarChar(10)
+  channel      String   @default("WEB") @db.VarChar(20) // WEB, PHONE, VOICE_NOTE
+  status       String   @default("OPEN") @db.VarChar(20) // OPEN, IN_REVIEW, RESOLVED, CLOSED
+  clientRef    String?  @unique @map("client_ref") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([workerId, createdAt(sort: Desc)], map: "ix_wage_complaints_worker")
+  @@index([contractorId, status], map: "ix_wage_complaints_contractor")
+  @@map("wage_complaints")
+}
+
+model VoiceConsent {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  phone          String?  @db.VarChar(20)
+  language       String   @db.VarChar(10)
+  channel        String   @db.VarChar(20) // WEB, PHONE
+  consentVersion String   @map("consent_version") @db.VarChar(20)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId], map: "ix_voice_consents_user")
+  @@map("voice_consents")
+}
+
+model VoiceInteraction {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  phone      String?  @db.VarChar(20)
+  channel    String   @db.VarChar(20)
+  language   String?  @db.VarChar(10)
+  intent     String   @db.VarChar(30)
+  transcript String?
+  record     Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, createdAt(sort: Desc)], map: "ix_voice_interactions_user")
+  @@map("voice_interactions")
+}
+
+// IVR call state for feature phones, keyed by the telephony provider's call id.
+model VoiceCall {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  callId    String   @unique @map("call_id") @db.VarChar(100)
+  phone     String   @db.VarChar(20)
+  language  String?  @db.VarChar(10)
+  state     Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("voice_calls")
+}
